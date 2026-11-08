@@ -134,16 +134,47 @@ def fetch_hrv(today):
     }
 
 
+LOOKBACK_DAYS = 28  # 往回抓幾天，用來找「上次」那一筆
+
+
+def recent_days(acts, today, n=7):
+    """到今天為止最近 n 天（含今天）每天的公里數，給卡片圖表用。"""
+    start = today - dt.timedelta(days=n - 1)
+    days = [0.0] * n
+    for a in acts:
+        d = dt.datetime.strptime(a["startTimeLocal"][:10], "%Y-%m-%d").date()
+        idx = (d - start).days
+        if 0 <= idx < n:
+            days[idx] += (a.get("distance") or 0) / 1000.0
+    return {"start": start.isoformat(), "days": [round(x, 2) for x in days]}
+
+
+def last_activity(acts):
+    """抓回範圍內最近的一筆；沒有就回 None。"""
+    if not acts:
+        return None
+    a = max(acts, key=lambda x: x.get("startTimeLocal") or "")
+    return {
+        "date": a["startTimeLocal"][:10],
+        "km": round((a.get("distance") or 0) / 1000.0, 2),
+        "min": round((a.get("movingDuration") or a.get("duration") or 0) / 60.0),
+    }
+
+
 def fetch_activities(today):
     this_start, last_start = week_bounds(today)
-    acts = gc("activities", "--start-date", last_start.isoformat(),
+    fetch_start = min(last_start, today - dt.timedelta(days=LOOKBACK_DAYS))
+    acts = gc("activities", "--start-date", fetch_start.isoformat(),
               "--end-date", today.isoformat(), "--limit", "100")
     runs = [a for a in acts if is_run(a)]
     bikes = [a for a in acts if is_bike(a)]
     return {
         "weekStart": this_start.isoformat(),
-        "run": {"this": summarize(runs, this_start), "last": summarize(runs, last_start)},
-        "bike": {"this": summarize(bikes, this_start), "last": summarize(bikes, last_start)},
+        "lookbackDays": LOOKBACK_DAYS,
+        "run": {"this": summarize(runs, this_start), "last": summarize(runs, last_start),
+                "recent": recent_days(runs, today), "lastAct": last_activity(runs)},
+        "bike": {"this": summarize(bikes, this_start), "last": summarize(bikes, last_start),
+                 "recent": recent_days(bikes, today), "lastAct": last_activity(bikes)},
     }
 
 

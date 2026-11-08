@@ -101,11 +101,21 @@ function fmtMD(iso) {
   const [, m, d] = iso.split("-");
   return `${+m}/${+d}`;
 }
-// 本週七天的日期標籤（只顯示「日」，與 HRV 卡一致）；沒有 weekStart 時退回星期幾
-function weekDayLabels(weekStart) {
-  if (!weekStart) return WEEKDAYS;
-  const [y, m, d] = weekStart.split("-").map(Number);
-  return WEEKDAYS.map((_, i) => String(new Date(y, m - 1, d + i).getDate()));
+// 從某個起始日起連續 n 天的日期標籤（只顯示「日」，與 HRV 卡一致）
+function dayLabels(startIso, n) {
+  if (!startIso) return WEEKDAYS.slice(0, n);
+  const [y, m, d] = startIso.split("-").map(Number);
+  return Array.from({ length: n }, (_, i) => String(new Date(y, m - 1, d + i).getDate()));
+}
+// 「上次」距今幾天的說法
+function sinceText(iso) {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  const then = new Date(y, m - 1, d), now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - then) / 86400000);
+  if (days <= 0) return "今天";
+  if (days === 1) return "昨天";
+  return `${days} 天前`;
 }
 function delta(cur, prev) {
   if (prev == null || cur == null) return null;
@@ -247,17 +257,24 @@ function HrvCard({ hrv, stale }) {
   );
 }
 
-function WeekCard({ title, data, weekStart, stale }) {
+// 大數字是 Garmin 定義的「本週」（週日起算）；圖表則像 HRV 卡一樣畫「到今天為止最近七天」，
+// 右上角寫上次活動是哪一天，所以週初也看得到上一次是什麼時候。
+function WeekCard({ title, data, weekStart, lookback, stale }) {
   if (!data) return <div className={card}><div className={head}>{title}</div><div className={sub}>沒有資料</div></div>;
   const t = data.this, l = data.last;
-  const todayIdx = (new Date().getDay()); // 0=日，與 Garmin 的週起始一致
   const d = delta(t.km, l.km);
-  const labels = weekDayLabels(weekStart);
+  const recent = data.recent || { start: null, days: t.days };
+  const labels = dayLabels(recent.start, recent.days.length);
+  const todayIdx = recent.start ? recent.days.length - 1 : new Date().getDay();
+  const la = data.lastAct;
+  const lastText = la
+    ? `上次 ${fmtMD(la.date)}（${sinceText(la.date)}）${la.km.toFixed(1)} km`
+    : `${lookback || 28} 天內沒有`;
   return (
     <div className={card}>
       <div className={head}>
         <span>{title}{stale ? "（舊資料）" : ""}</span>
-        <span>{fmtMD(weekStart)} 起</span>
+        <span>{lastText}</span>
       </div>
       <div className={big}>
         <span className={num}>{t.km.toFixed(1)}</span>
@@ -269,7 +286,7 @@ function WeekCard({ title, data, weekStart, stale }) {
         上週 {l.km.toFixed(1)} km{d != null ? `（${d} km）` : ""}
       </div>
       <div className={chartBox}>
-        <Bars values={t.days} labels={labels} todayIdx={todayIdx} fmt={v => v.toFixed(1)} />
+        <Bars values={recent.days} labels={labels} todayIdx={todayIdx} fmt={v => v.toFixed(1)} />
       </div>
     </div>
   );
@@ -289,8 +306,8 @@ export const render = ({ output, error }) => {
       <div className={grid}>
         <HeartCard hr={d.hr} stale={stale.has("hr")} />
         <HrvCard hrv={d.hrv} stale={stale.has("hrv")} />
-        <WeekCard title="本週跑步" data={acts && acts.run} weekStart={acts && acts.weekStart} stale={stale.has("acts")} />
-        <WeekCard title="本週騎乘" data={acts && acts.bike} weekStart={acts && acts.weekStart} stale={stale.has("acts")} />
+        <WeekCard title="本週跑步" data={acts && acts.run} weekStart={acts && acts.weekStart} lookback={acts && acts.lookbackDays} stale={stale.has("acts")} />
+        <WeekCard title="本週騎乘" data={acts && acts.bike} weekStart={acts && acts.weekStart} lookback={acts && acts.lookbackDays} stale={stale.has("acts")} />
       </div>
       <div className={foot}>
         {errs.length ? `抓取失敗：${errs.map(([k, v]) => `${k} ${v}`).join("；")} · ` : ""}
