@@ -101,6 +101,12 @@ function fmtMD(iso) {
   const [, m, d] = iso.split("-");
   return `${+m}/${+d}`;
 }
+// 本週七天的日期標籤（只顯示「日」，與 HRV 卡一致）；沒有 weekStart 時退回星期幾
+function weekDayLabels(weekStart) {
+  if (!weekStart) return WEEKDAYS;
+  const [y, m, d] = weekStart.split("-").map(Number);
+  return WEEKDAYS.map((_, i) => String(new Date(y, m - 1, d + i).getDate()));
+}
 function delta(cur, prev) {
   if (prev == null || cur == null) return null;
   const d = cur - prev;
@@ -246,6 +252,7 @@ function WeekCard({ title, data, weekStart, stale }) {
   const t = data.this, l = data.last;
   const todayIdx = (new Date().getDay()); // 0=日，與 Garmin 的週起始一致
   const d = delta(t.km, l.km);
+  const labels = weekDayLabels(weekStart);
   return (
     <div className={card}>
       <div className={head}>
@@ -262,7 +269,7 @@ function WeekCard({ title, data, weekStart, stale }) {
         上週 {l.km.toFixed(1)} km{d != null ? `（${d} km）` : ""}
       </div>
       <div className={chartBox}>
-        <Bars values={t.days} labels={WEEKDAYS} todayIdx={todayIdx} fmt={v => v.toFixed(1)} />
+        <Bars values={t.days} labels={labels} todayIdx={todayIdx} fmt={v => v.toFixed(1)} />
       </div>
     </div>
   );
