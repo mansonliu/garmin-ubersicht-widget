@@ -2,7 +2,7 @@
 """Garmin Connect 桌面小工具的資料抓取腳本（給 Übersicht 呼叫）。
 
 透過本機 gc-personal CLI（Garmin Personal API）抓四張卡片的資料：
-心率、HRV 狀態、本週跑步、本週騎乘。輸出一份 JSON 到 stdout。
+心率、HRV 狀態、本週跑步、本週運動負荷。輸出一份 JSON 到 stdout。
 任一段抓失敗就沿用上次快取（cache.json）並標記 stale，讓小工具不會整片空白。
 不帶任何參數；API key 由 gc-personal 自己從預設路徑讀取。
 """
@@ -18,9 +18,17 @@ GC = os.path.expanduser("~/garmin-env/bin/gc-personal")
 WEEK_START = 6  # Python weekday：0=一 … 6=日；Garmin 設定的每週起始日是星期日
 
 RUN_PARENT = 17     # Garmin activityType.parentTypeId：跑步
-BIKE_PARENT = 2     # 騎乘
 RUN_KEYS = ("running",)
-BIKE_KEYS = ("cycling", "biking")
+
+# 運動負荷的三個分類。API 只給每筆活動的總負荷（activityTrainingLoad）與主要效益
+# 標籤（trainingEffectLabel），沒有手錶「負荷焦點」那種同一筆活動內的拆分，
+# 所以整筆負荷照主要效益歸到一類：an＝無氧、hi＝高強度有氧、lo＝低強度有氧。
+LOAD_CAT = {
+    "SPRINT": "an", "ANAEROBIC_CAPACITY": "an",
+    "VO2MAX": "hi", "LACTATE_THRESHOLD": "hi", "TEMPO": "hi",
+    "AEROBIC_BASE": "lo", "RECOVERY": "lo",
+}
+LOAD_KEYS = ("an", "hi", "lo", "other")  # other＝沒有標籤或不認得的標籤
 
 
 def gc(*args, timeout=40):
@@ -48,11 +56,6 @@ def week_bounds(today):
 def is_run(a):
     t = a.get("activityType") or {}
     return t.get("parentTypeId") == RUN_PARENT or any(k in (t.get("typeKey") or "") for k in RUN_KEYS)
-
-
-def is_bike(a):
-    t = a.get("activityType") or {}
-    return t.get("parentTypeId") == BIKE_PARENT or any(k in (t.get("typeKey") or "") for k in BIKE_KEYS)
 
 
 def summarize(acts, start):
@@ -161,20 +164,44 @@ def last_activity(acts):
     }
 
 
+def load_days(acts, start, n=7):
+    """從 start 起連續 n 天，每天各分類的運動負荷，外加區間合計與活動次數。"""
+    days = [dict.fromkeys(LOAD_KEYS, 0.0) for _ in range(n)]
+    count = 0
+    for a in acts:
+        load = a.get("activityTrainingLoad") or 0
+        if load <= 0:
+            continue
+        d = dt.datetime.strptime(a["startTimeLocal"][:10], "%Y-%m-%d").date()
+        idx = (d - start).days
+        if not 0 <= idx < n:
+            continue
+        days[idx][LOAD_CAT.get(a.get("trainingEffectLabel") or "", "other")] += load
+        count += 1
+    cats = {k: round(sum(x[k] for x in days)) for k in LOAD_KEYS}
+    return {
+        "start": start.isoformat(),
+        "count": count,
+        "total": sum(cats.values()),   # 用四捨五入後的分類相加，大數字與三個分類對得起來
+        "cats": cats,
+        "days": [{k: round(x[k]) for k in LOAD_KEYS} for x in days],
+    }
+
+
 def fetch_activities(today):
     this_start, last_start = week_bounds(today)
     fetch_start = min(last_start, today - dt.timedelta(days=LOOKBACK_DAYS))
     acts = gc("activities", "--start-date", fetch_start.isoformat(),
               "--end-date", today.isoformat(), "--limit", "100")
     runs = [a for a in acts if is_run(a)]
-    bikes = [a for a in acts if is_bike(a)]
     return {
         "weekStart": this_start.isoformat(),
         "lookbackDays": LOOKBACK_DAYS,
         "run": {"this": summarize(runs, this_start), "last": summarize(runs, last_start),
                 "recent": recent_days(runs, today), "lastAct": last_activity(runs)},
-        "bike": {"this": summarize(bikes, this_start), "last": summarize(bikes, last_start),
-                 "recent": recent_days(bikes, today), "lastAct": last_activity(bikes)},
+        # 運動負荷算所有活動類型（跑步、騎乘、重訓…），不只跑步
+        "load": {"this": load_days(acts, this_start), "last": load_days(acts, last_start),
+                 "recent": load_days(acts, today - dt.timedelta(days=6))},
     }
 
 

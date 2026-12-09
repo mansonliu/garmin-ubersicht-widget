@@ -1,5 +1,5 @@
 // Garmin Connect 桌面小工具（Übersicht）
-// 四張卡片：心率、HRV 狀態、本週跑步、本週騎乘。資料由同資料夾的 fetch.py 產生。
+// 四張卡片：心率、HRV 狀態、本週跑步、本週運動負荷。資料由同資料夾的 fetch.py 產生。
 import { css } from "uebersicht";
 
 export const command = `"$HOME/garmin-env/bin/python3" "$HOME/Library/Application Support/Übersicht/widgets/garmin.widget/fetch.py"`;
@@ -24,6 +24,19 @@ const STATUS = {
   POOR: { label: "差", color: "#ff6b6b" },
 };
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+// 運動負荷三個分類，顏色照 Garmin Connect 的負荷焦點（紫／橘／淺藍）；堆疊由下往上是 lo → hi → an
+const LOAD = [
+  { key: "an", label: "無氧", color: "#b48cff" },
+  { key: "hi", label: "高強度有氧", color: "#ff9f45" },
+  { key: "lo", label: "低強度有氧", color: "#5ac8fa" },
+];
+const LOAD_OTHER = "rgba(255,255,255,0.45)"; // 沒有主要效益標籤的活動
+const LOAD_STACK = [
+  { key: "lo", color: LOAD[2].color },
+  { key: "hi", color: LOAD[1].color },
+  { key: "an", color: LOAD[0].color },
+  { key: "other", color: LOAD_OTHER },
+];
 
 const grid = css`
   display: grid;
@@ -85,6 +98,31 @@ const foot = css`
   font-size: 11px;
   color: rgba(255,255,255,0.45);
   text-align: right;
+`;
+const legend = css`
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+`;
+const legendLabel = css`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: rgba(255,255,255,0.62);
+  white-space: nowrap;
+`;
+const legendDot = css`
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+`;
+const legendNum = css`
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255,255,255,0.92);
 `;
 const chartBox = css`
   margin-top: auto;
@@ -160,6 +198,55 @@ function Bars({ values, colors, labels, w = 228, h = 56, todayIdx = -1, fmt }) {
             {v && fmt ? (
               <text x={x + bw / 2} y={y0 - bh - 3} fontSize="9" textAnchor="middle"
                 fill="rgba(255,255,255,0.7)">{fmt(v)}</text>
+            ) : null}
+            <text x={x + bw / 2} y={h - 1} fontSize="9" textAnchor="middle"
+              fill={i === todayIdx ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.45)"}
+              fontWeight={i === todayIdx ? "700" : "400"}>{labels ? labels[i] : ""}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// 七日堆疊長條（運動負荷）：每天一根，由下往上疊低強度有氧、高強度有氧、無氧；上方標當日合計
+function StackedBars({ days, labels, w = 228, h = 56, todayIdx = -1 }) {
+  if (!days || !days.length) return null;
+  const totals = days.map(d => LOAD_STACK.reduce((s, c) => s + (d[c.key] || 0), 0));
+  const max = Math.max(1, ...totals);
+  const gap = 6, bw = (w - gap * (days.length - 1)) / days.length;
+  const labelH = 12, topPad = 12, barH = h - labelH - topPad - 2;
+  const y0 = topPad + barH;
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+      {days.map((d, i) => {
+        const total = totals[i];
+        const x = i * (bw + gap);
+        const bh = total ? Math.max(2, (total / max) * barH) : 2;
+        let acc = 0;
+        const segs = total ? LOAD_STACK.filter(c => d[c.key] > 0).map(c => {
+          const sh = (d[c.key] / total) * bh;
+          const seg = { key: c.key, color: c.color, y: y0 - acc - sh, h: sh };
+          acc += sh;
+          return seg;
+        }) : [];
+        return (
+          <g key={i}>
+            <clipPath id={`garmin-load-clip-${i}`}>
+              <rect x={x} y={y0 - bh} width={bw} height={bh} rx="2" />
+            </clipPath>
+            {total ? (
+              <g clipPath={`url(#garmin-load-clip-${i})`}>
+                {segs.map(sg => (
+                  <rect key={sg.key} x={x} y={sg.y} width={bw} height={sg.h} fill={sg.color} />
+                ))}
+              </g>
+            ) : (
+              <rect x={x} y={y0 - bh} width={bw} height={bh} rx="2" fill="#ffffff" opacity="0.14" />
+            )}
+            {total ? (
+              <text x={x + bw / 2} y={y0 - bh - 3} fontSize="9" textAnchor="middle"
+                fill="rgba(255,255,255,0.7)">{Math.round(total)}</text>
             ) : null}
             <text x={x + bw / 2} y={h - 1} fontSize="9" textAnchor="middle"
               fill={i === todayIdx ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.45)"}
@@ -292,6 +379,46 @@ function WeekCard({ title, data, weekStart, lookback, stale }) {
   );
 }
 
+// 本週運動負荷：大數字是本週（週日起算）所有活動的負荷合計，下面三格是三個分類各佔多少；
+// 圖表與跑步卡同一時間軸（到今天為止最近七天），每天一根三色堆疊長條。
+// 分類是把整筆活動的負荷照 Garmin 給的主要效益歸類（見 fetch.py 的 LOAD_CAT），
+// 與手錶「負荷焦點」在同一筆活動內再拆分的算法不同，數字不會完全一樣。
+function LoadCard({ data, stale }) {
+  const title = "本週運動負荷";
+  if (!data) return <div className={card}><div className={head}>{title}</div><div className={sub}>沒有資料</div></div>;
+  const t = data.this, l = data.last, recent = data.recent;
+  const diff = t.total - l.total;
+  const labels = dayLabels(recent.start, recent.days.length);
+  return (
+    <div className={card}>
+      <div className={head}>
+        <span>{title}{stale ? "（舊資料）" : ""}</span>
+        <span>上週 {l.total}（{diff > 0 ? "+" : ""}{diff}）</span>
+      </div>
+      <div className={big}>
+        <span className={num}>{t.total}</span>
+        <span className={unit}>
+          {t.count} 次活動{t.cats.other ? ` · 未分類 ${t.cats.other}` : ""}
+        </span>
+      </div>
+      <div className={legend}>
+        {LOAD.map(c => (
+          <div key={c.key}>
+            <div className={legendLabel}>
+              <span className={legendDot} style={{ background: c.color }} />
+              {c.label}
+            </div>
+            <div className={legendNum}>{t.cats[c.key]}</div>
+          </div>
+        ))}
+      </div>
+      <div className={chartBox}>
+        <StackedBars days={recent.days} labels={labels} todayIdx={recent.days.length - 1} />
+      </div>
+    </div>
+  );
+}
+
 export const render = ({ output, error }) => {
   if (error) return <div className={card}>小工具錯誤：{String(error)}</div>;
   let d;
@@ -307,7 +434,7 @@ export const render = ({ output, error }) => {
         <HeartCard hr={d.hr} stale={stale.has("hr")} />
         <HrvCard hrv={d.hrv} stale={stale.has("hrv")} />
         <WeekCard title="本週跑步" data={acts && acts.run} weekStart={acts && acts.weekStart} lookback={acts && acts.lookbackDays} stale={stale.has("acts")} />
-        <WeekCard title="本週騎乘" data={acts && acts.bike} weekStart={acts && acts.weekStart} lookback={acts && acts.lookbackDays} stale={stale.has("acts")} />
+        <LoadCard data={acts && acts.load} stale={stale.has("acts")} />
       </div>
       <div className={foot}>
         {errs.length ? `抓取失敗：${errs.map(([k, v]) => `${k} ${v}`).join("；")} · ` : ""}
