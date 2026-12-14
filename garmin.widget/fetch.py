@@ -14,6 +14,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "cache.json")
+# 同一份資料另存到 iCloud Drive 的 Scriptable 資料夾，給 iPhone 主畫面小工具讀（見 scriptable/Garmin.js）。
+# 資料夾不存在（沒裝 Scriptable 或 iCloud Drive 沒開）就略過。
+ICLOUD_DIR = os.path.expanduser("~/Library/Mobile Documents/iCloud~dk~simonbs~Scriptable/Documents")
+ICLOUD_FILE = "garmin-data.json"
 GC = os.path.expanduser("~/garmin-env/bin/gc-personal")
 WEEK_START = 6  # Python weekday：0=一 … 6=日；Garmin 設定的每週起始日是星期日
 
@@ -205,6 +209,19 @@ def fetch_activities(today):
     }
 
 
+def write_icloud_copy(out):
+    if not os.path.isdir(ICLOUD_DIR):
+        return
+    # 先寫暫存檔再改名，避免 iCloud 同步到寫一半的檔案
+    tmp = os.path.join(ICLOUD_DIR, "." + ICLOUD_FILE + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(ICLOUD_DIR, ICLOUD_FILE))
+    except Exception:
+        pass
+
+
 def main():
     today = dt.date.today()
     cache = load_cache()
@@ -226,6 +243,7 @@ def main():
             json.dump(out, f, ensure_ascii=False)
     except Exception:
         pass
+    write_icloud_copy(out)
     json.dump(out, sys.stdout, ensure_ascii=False)
 
 

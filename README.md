@@ -38,10 +38,28 @@ ln -s ~/git/garmin-ubersicht-widget/garmin.widget "$HOME/Library/Application Sup
 ~/garmin-env/bin/python3 ~/git/garmin-ubersicht-widget/garmin.widget/fetch.py | python3 -m json.tool
 ```
 
+## iPhone 主畫面小工具（Scriptable）
+
+`scriptable/Garmin.js` 是同一組資料的 iPhone 版，用免費 app [Scriptable](https://scriptable.app/) 顯示。手機不碰 Garmin API：`fetch.py` 每次跑完會把同一份 JSON 另存成 iCloud Drive 裡 Scriptable 資料夾的 `garmin-data.json`，iPhone 透過 iCloud 讀這份檔案。資料只經過自己的 iCloud，沒有公開網址。
+
+1. iPhone 裝 Scriptable、打開一次，等 Mac 上出現 `~/Library/Mobile Documents/iCloud~dk~simonbs~Scriptable/Documents`。
+2. 把 `scriptable/Garmin.js` 複製進那個資料夾（iCloud 不同步 symlink，要用複製的；改版後再複製一次）。
+3. iPhone 主畫面長按 → 加入小工具 → Scriptable → 選尺寸 → 編輯小工具，Script 選 Garmin，Parameter 依下表填。
+
+| 尺寸 | Parameter | 內容 |
+|---|---|---|
+| 小 | `hrv`（預設）、`hr`、`run`、`load` | 單張卡片 |
+| 中 | `body`（預設）、`train` | 心率＋HRV，或跑步＋運動負荷 |
+| 大 | 不用填 | 四張卡片 |
+| 鎖定畫面 | 不用填 | 圓形＝HRV；長方形＝HRV、靜止心率、本週跑量與負荷；單行＝HRV 與跑量 |
+
+限制：只有 Mac 開著、Übersicht 在跑時資料才會更新；資料檔超過 90 分鐘沒更新，小工具會用橘字標「舊資料」。iPhone 小工具多久重畫一次由 iOS 決定，通常比桌面版的 15 分鐘慢。小工具尺寸是照機型寫死的近似值（`widgetSizes()`），新機型若被切邊再補一列。
+
 ## 檔案
 
 - `garmin.widget/index.jsx`：畫面。位置在最上面 `className` 的 `top` / `left`（目前對齊左側系統小工具的正下方，直列一排）；刷新間隔 `refreshFrequency`（預設 15 分鐘）。
 - `garmin.widget/fetch.py`：呼叫 gc-personal 抓資料，輸出一份 JSON。gc-personal 路徑在檔頭 `GC`。
+- `scriptable/Garmin.js`：iPhone 版小工具，見上一節。
 - `garmin.widget/cache.json`：上次成功的資料（不進 git）。某段抓失敗時沿用並在卡片標「（舊資料）」，整個失敗會在底部顯示錯誤。
 
 ## 踩雷
