@@ -48,20 +48,55 @@ const LOAD_STACK = [
 
 // ---------- 讀資料 ----------
 
+// Mac 每 15 分鐘整份換掉這個檔，iPhone 剛好碰上 iCloud 還在同步時會讀到空的或只有一半的檔案。
+// 所以：每次都先要求下載最新版、讀不懂就稍等重試，成功讀到的內容另存一份在手機本機；
+// 真的讀不到就沿用上次成功的那份（照它原本的時間判斷是不是舊資料），兩者都沒有才顯示錯誤。
+const LAST_GOOD = "garmin-data-last-good.json";
+
+function sleep(ms) {
+  return new Promise(resolve => Timer.schedule(ms, false, resolve));
+}
+function withAge(d, modMs) {
+  d._ageMin = modMs ? (Date.now() - modMs) / 60000 : 0;
+  d._old = d._ageMin > OLD_AFTER_MIN;
+  return d;
+}
+
 async function loadData() {
   const fm = FileManager.iCloud();
   const path = fm.joinPath(fm.documentsDirectory(), DATA_FILE);
-  if (!fm.fileExists(path)) return { error: "找不到 " + DATA_FILE + "，請確認 Mac 上的 Übersicht 有在跑" };
-  if (!fm.isFileDownloaded(path)) await fm.downloadFileFromiCloud(path);
-  try {
-    const d = JSON.parse(fm.readString(path));
-    const mod = fm.modificationDate(path);
-    d._ageMin = mod ? (Date.now() - mod.getTime()) / 60000 : 0;
-    d._old = d._ageMin > OLD_AFTER_MIN;
-    return d;
-  } catch (e) {
-    return { error: "資料檔讀不懂：" + e };
+  const lfm = FileManager.local();
+  const lastPath = lfm.joinPath(lfm.documentsDirectory(), LAST_GOOD);
+  let err = null;
+
+  if (fm.fileExists(path)) {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await fm.downloadFileFromiCloud(path);
+        const raw = fm.readString(path);
+        if (!raw) throw new Error("檔案是空的");
+        const d = JSON.parse(raw);
+        if (!d || typeof d !== "object") throw new Error("內容不是資料物件");
+        const mod = fm.modificationDate(path);
+        const modMs = mod ? mod.getTime() : Date.now();
+        try { lfm.writeString(lastPath, JSON.stringify({ modMs, data: d })); } catch (e) {}
+        return withAge(d, modMs);
+      } catch (e) {
+        err = e;
+        if (i < 2) await sleep(1000);
+      }
+    }
+  } else {
+    err = "找不到 " + DATA_FILE + "，請確認 Mac 上的 Übersicht 有在跑";
   }
+
+  if (lfm.fileExists(lastPath)) {
+    try {
+      const c = JSON.parse(lfm.readString(lastPath));
+      return withAge(c.data, c.modMs);
+    } catch (e) {}
+  }
+  return { error: typeof err === "string" ? err : "資料檔讀不懂：" + err };
 }
 
 // ---------- 小工具尺寸（依機型的近似值，寧小勿大） ----------
