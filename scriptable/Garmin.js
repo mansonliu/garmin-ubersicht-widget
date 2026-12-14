@@ -11,6 +11,7 @@
 //   中：body（預設，心率＋HRV）｜train（跑步＋運動負荷）
 //   大：四張卡片（2×2）
 //   超大直式（iOS 27，一整頁）：四張卡片由上到下，每張左邊數字、右邊圖表
+//   超大橫式（iPad）：四張同樣的寬卡片排成 2×2
 //   鎖定畫面：圓形＝HRV、長方形＝三行摘要、單行＝一句話
 
 const DATA_FILE = "garmin-data.json";
@@ -73,6 +74,13 @@ function widgetSizes() {
 function baseSizes() {
   const s = Device.screenSize();
   const w = Math.min(s.width, s.height), h = Math.max(s.width, s.height);
+  // iPad：依螢幕短邊分機型；xlW＝超大橫式的寬，高度同大尺寸
+  if (Device.isPad()) {
+    if (w >= 1024) return { small: 170, medW: 379, large: 379, xlW: 795 }; // 12.9／13 吋
+    if (w >= 820) return { small: 155, medW: 342, large: 342, xlW: 715 };  // 11 吋、Air、iPad 10 代
+    if (w >= 810) return { small: 146, medW: 321, large: 321, xlW: 676 };  // 10.2 吋
+    return { small: 141, medW: 306, large: 306, xlW: 643 };                // mini
+  }
   if (w >= 428) return { small: 170, medW: 364, large: 382 };
   if (w >= 414) return { small: 169, medW: 360, large: 379 };
   if (w >= 390) return { small: 158, medW: 338, large: 354 };
@@ -445,22 +453,46 @@ function buildLarge(w, d, sz) {
 }
 
 // 超大直式（iOS 27，4×6 格＝一整頁）：四張寬卡片由上到下
-function buildTall(w, d, sz) {
-  w.setPadding(8, 8, 6, 8);
-  const gap = 8;
-  const outerW = sz.medW - 16;
-  const outerH = (sz.tall - 14 - gap * 3 - 14) / 4;
-  const innerW = outerW - 20;
-  const innerH = outerH - 17;
-  const box = {
+// 寬卡片（左欄文字、右欄圖表）的尺寸
+function wideBox(outerW, outerH) {
+  const innerW = outerW - 20, innerH = outerH - 17;
+  return {
     wide: true, big: 30,
     leftW: Math.round(innerW * 0.46),
     chartW: Math.round(innerW * 0.5),
     chartH: Math.max(40, Math.round(innerH - 18)), // 扣掉標題列
   };
+}
+
+function buildTall(w, d, sz) {
+  w.setPadding(8, 8, 6, 8);
+  const gap = 8;
+  const outerW = sz.medW - 16;
+  const outerH = (sz.tall - 14 - gap * 3 - 14) / 4;
+  const box = wideBox(outerW, outerH);
   ["hr", "hrv", "run", "load"].forEach((k, i) => {
     if (i) w.addSpacer(gap);
     CARDS[k](cardStack(w, outerW, outerH), d, box);
+  });
+  w.addSpacer(3);
+  footer(w, d);
+}
+
+// iPad 超大橫式：寬卡片排成 2×2
+function buildWide(w, d, sz) {
+  w.setPadding(8, 8, 6, 8);
+  const gap = 8;
+  const outerW = ((sz.xlW || sz.medW * 2) - 16 - gap) / 2;
+  const outerH = (sz.large - 14 - gap - 14) / 2;
+  const box = wideBox(outerW, outerH);
+  [["hr", "hrv"], ["run", "load"]].forEach((pair, j) => {
+    if (j) w.addSpacer(gap);
+    const r = w.addStack();
+    r.layoutHorizontally();
+    pair.forEach((k, i) => {
+      if (i) r.addSpacer(gap);
+      CARDS[k](cardStack(r, outerW, outerH), d, box);
+    });
   });
   w.addSpacer(3);
   footer(w, d);
@@ -523,6 +555,7 @@ async function main() {
     else if (family === "medium") buildMedium(w, d, param === "train" ? ["run", "load"] : ["hr", "hrv"], sz);
     else if (family === "large") buildLarge(w, d, sz);
     else if (isTall(family)) buildTall(w, d, sz);
+    else if (/extraLarge/i.test(family)) buildWide(w, d, sz);
     else buildLarge(w, d, sz);
   }
 
