@@ -9,7 +9,8 @@
 // 尺寸與參數（長按小工具 → 編輯小工具 → Parameter）：
 //   小：hr｜hrv（預設）｜run｜load，單張卡片
 //   中：body（預設，心率＋HRV）｜train（跑步＋運動負荷）
-//   大：四張卡片
+//   大：四張卡片（2×2）
+//   超大直式（iOS 27，一整頁）：四張卡片由上到下，每張左邊數字、右邊圖表
 //   鎖定畫面：圓形＝HRV、長方形＝三行摘要、單行＝一句話
 
 const DATA_FILE = "garmin-data.json";
@@ -65,6 +66,11 @@ async function loadData() {
 // ---------- 小工具尺寸（依機型的近似值，寧小勿大） ----------
 
 function widgetSizes() {
+  const z = baseSizes();
+  z.tall = 3 * z.small + 2 * (z.large - 2 * z.small) - 4;
+  return z;
+}
+function baseSizes() {
   const s = Device.screenSize();
   const w = Math.min(s.width, s.height), h = Math.max(s.width, s.height);
   if (w >= 428) return { small: 170, medW: 364, large: 382 };
@@ -77,6 +83,11 @@ function widgetSizes() {
 
 // ---------- 小工具函式 ----------
 
+function fmtHM(min) {
+  if (!min) return "0 分";
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return h ? `${h} 小時 ${m} 分` : `${m} 分`;
+}
 function md(iso) {
   if (!iso) return "";
   const [, m, d] = iso.split("-");
@@ -267,6 +278,24 @@ function chart(card, img, box) {
   const wi = card.addImage(img);
   wi.imageSize = new Size(box.w, box.chartH);
 }
+// 一般卡片：文字在上、圖表貼底；寬卡片（box.wide）：左欄文字、右欄圖表
+function body(card, box) {
+  if (!box.wide) return { left: card, put: img => chart(card, img, box) };
+  const b = card.addStack();
+  b.layoutHorizontally();
+  b.topAlignContent();
+  const left = b.addStack();
+  left.layoutVertically();
+  left.size = new Size(box.leftW, 0); // 高度 0＝自動
+  b.addSpacer();
+  return {
+    left,
+    put: img => {
+      const wi = b.addImage(img);
+      wi.imageSize = new Size(box.chartW, box.chartH);
+    },
+  };
+}
 function noData(card, title) {
   header(card, title, false);
   subLine(card, "沒有資料");
@@ -279,9 +308,15 @@ function hrCard(card, d, box) {
   header(card, "心率", d._stale.has("hr"), r => {
     if (hr.latest) addText(r, `最新 ${hr.latest.hr} · ${hr.latest.time}`, 10, C.faint);
   });
-  bigLine(card, val(hr.resting), "靜止 bpm", box);
-  subLine(card, `7 日均 ${val(hr.resting7d)} · 今日 ${val(hr.min)}–${val(hr.max)}`);
-  chart(card, sparkImage(hr.series, box.w, box.chartH), box);
+  const { left, put } = body(card, box);
+  bigLine(left, val(hr.resting), "靜止 bpm", box);
+  if (box.wide) {
+    subLine(left, `7 日平均 ${val(hr.resting7d)}`);
+    subLine(left, `今日 ${val(hr.min)}–${val(hr.max)} bpm`);
+  } else {
+    subLine(left, `7 日均 ${val(hr.resting7d)} · 今日 ${val(hr.min)}–${val(hr.max)}`);
+  }
+  put(sparkImage(hr.series, box.wide ? box.chartW : box.w, box.chartH));
 }
 
 function hrvCard(card, d, box) {
@@ -295,10 +330,16 @@ function hrvCard(card, d, box) {
     chip.setPadding(1, 6, 1, 6);
     addText(chip, st.label, 9.5, C.chipText, true);
   });
-  bigLine(card, val(hrv.lastNight), "ms 昨晚", box);
-  subLine(card, `週均 ${val(hrv.weekly)} · 基線 ${val(hrv.balancedLow)}–${val(hrv.balancedUpper)}`);
+  const { left, put } = body(card, box);
+  bigLine(left, val(hrv.lastNight), "ms 昨晚", box);
+  if (box.wide) {
+    subLine(left, `週平均 ${val(hrv.weekly)} · 基線 ${val(hrv.balancedLow)}–${val(hrv.balancedUpper)}`);
+    subLine(left, `5 分鐘高點 ${val(hrv.high5min)}`);
+  } else {
+    subLine(left, `週均 ${val(hrv.weekly)} · 基線 ${val(hrv.balancedLow)}–${val(hrv.balancedUpper)}`);
+  }
   const hist = (hrv.history || []).filter(x => x && x.date);
-  chart(card, hrvImage(hist, hrv.balancedLow, hrv.balancedUpper, box.w, box.chartH), box);
+  put(hrvImage(hist, hrv.balancedLow, hrv.balancedUpper, box.wide ? box.chartW : box.w, box.chartH));
 }
 
 function runCard(card, d, box) {
@@ -308,12 +349,14 @@ function runCard(card, d, box) {
   header(card, "本週跑步", d._stale.has("acts"), r => {
     addText(r, `上週 ${l.km.toFixed(1)}`, 10, C.faint);
   });
-  bigLine(card, t.km.toFixed(1), `km · ${t.count} 次`, box);
-  subLine(card, la
+  const { left, put } = body(card, box);
+  bigLine(left, t.km.toFixed(1), `km · ${t.count} 次`, box);
+  if (box.wide && t.count) subLine(left, `${fmtHM(t.min)} · 爬升 ${t.elev} m`);
+  subLine(left, la
     ? `上次 ${md(la.date)}（${sinceText(la.date)}）${la.km.toFixed(1)} km`
     : `${d.acts.lookbackDays || 28} 天內沒有跑步`);
   const recent = run.recent || { start: null, days: t.days };
-  chart(card, barsImage(recent.days, dayLabels(recent.start, recent.days.length), box.w, box.chartH), box);
+  put(barsImage(recent.days, dayLabels(recent.start, recent.days.length), box.wide ? box.chartW : box.w, box.chartH));
 }
 
 function loadCard(card, d, box) {
@@ -323,14 +366,16 @@ function loadCard(card, d, box) {
   header(card, "本週運動負荷", d._stale.has("acts"), r => {
     addText(r, `上週 ${l.total}`, 10, C.faint);
   });
-  bigLine(card, t.total, `${t.count} 次活動`, box);
-  const r = row(card);
+  const { left, put } = body(card, box);
+  bigLine(left, t.total, `${t.count} 次活動`, box);
+  const r = row(left);
   LOAD.forEach((k, i) => {
     if (i) r.addSpacer(5);
     addText(r, `${k.label} ${t.cats[k.key] || 0}`, 10, new Color(k.color), true);
   });
   r.addSpacer();
-  chart(card, stackedImage(recent.days, dayLabels(recent.start, recent.days.length), box.w, box.chartH), box);
+  if (box.wide) subLine(left, `與上週差 ${signed(t.total - l.total)}`);
+  put(stackedImage(recent.days, dayLabels(recent.start, recent.days.length), box.wide ? box.chartW : box.w, box.chartH));
 }
 
 const CARDS = { hr: hrCard, hrv: hrvCard, run: runCard, load: loadCard };
@@ -399,6 +444,28 @@ function buildLarge(w, d, sz) {
   footer(w, d);
 }
 
+// 超大直式（iOS 27，4×6 格＝一整頁）：四張寬卡片由上到下
+function buildTall(w, d, sz) {
+  w.setPadding(8, 8, 6, 8);
+  const gap = 8;
+  const outerW = sz.medW - 16;
+  const outerH = (sz.tall - 14 - gap * 3 - 14) / 4;
+  const innerW = outerW - 20;
+  const innerH = outerH - 17;
+  const box = {
+    wide: true, big: 30,
+    leftW: Math.round(innerW * 0.46),
+    chartW: Math.round(innerW * 0.5),
+    chartH: Math.max(40, Math.round(innerH - 18)), // 扣掉標題列
+  };
+  ["hr", "hrv", "run", "load"].forEach((k, i) => {
+    if (i) w.addSpacer(gap);
+    CARDS[k](cardStack(w, outerW, outerH), d, box);
+  });
+  w.addSpacer(3);
+  footer(w, d);
+}
+
 // 鎖定畫面：系統會轉成單色，只放文字
 function buildAccessory(w, d, family) {
   const hrv = d.hrv || {}, hr = d.hr || {};
@@ -425,11 +492,19 @@ function buildAccessory(w, d, family) {
   lines.forEach((s, i) => { const r = row(w); addText(r, s, i ? 12 : 13, Color.white(), i === 0); r.addSpacer(); });
 }
 
+// iOS 27 的超大直式在 WidgetKit 叫 systemExtraLargePortrait；Scriptable 回報的字串
+// 沒查到文件，所以名字裡有 extraLarge 且在 iPhone 上（iPad 的超大是橫式）、或是不認得的家族，都當直式
+function isTall(family) {
+  if (/portrait/i.test(family)) return true;
+  if (/extraLarge/i.test(family)) return Device.isPhone();
+  return true;
+}
+
 // ---------- 主程式 ----------
 
 async function main() {
-  const family = config.widgetFamily || "large"; // 在 app 裡直接執行時預覽大尺寸
   const param = String(args.widgetParameter || "").trim().toLowerCase();
+  const family = config.widgetFamily || "large"; // 在 app 裡直接執行時預覽大尺寸
   const d = await loadData();
   const w = new ListWidget();
   w.backgroundColor = C.bg;
@@ -446,6 +521,8 @@ async function main() {
     if (family.startsWith("accessory")) buildAccessory(w, d, family);
     else if (family === "small") buildSmall(w, d, CARDS[param] ? param : "hrv", sz);
     else if (family === "medium") buildMedium(w, d, param === "train" ? ["run", "load"] : ["hr", "hrv"], sz);
+    else if (family === "large") buildLarge(w, d, sz);
+    else if (isTall(family)) buildTall(w, d, sz);
     else buildLarge(w, d, sz);
   }
 
