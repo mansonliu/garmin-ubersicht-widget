@@ -25,7 +25,6 @@ const C = {
   faint: new Color("#ffffff", 0.42),
   accent: new Color("#5aa9ff"),
   warn: new Color("#f5b942"),
-  chipText: new Color("#0b0d12"),
 };
 const STATUS = {
   BALANCED: { label: "平衡", color: "#4cd37b" },
@@ -241,7 +240,9 @@ function stackedImage(days, labels, w, h) {
       const sh = (v / total) * bh;
       y -= sh;
       c.setFillColor(new Color(k.color));
-      c.fillRect(new Rect(x, y, bw, sh));
+      // 段與段之間留 1 點縫：透明／染色模式下顏色會被拿掉，靠縫才分得出三段
+      const top = y + (y < plotH - bh + 0.5 ? 0 : 1);
+      c.fillRect(new Rect(x, top, bw, Math.max(0.5, y + sh - top)));
     });
   });
   return c.getImage();
@@ -367,11 +368,8 @@ function hrvCard(card, d, box) {
   if (!hrv) return noData(card, "HRV");
   const st = STATUS[hrv.status] || { label: hrv.status || "–", color: "#8a8d96" };
   header(card, "HRV", d._stale.has("hrv"), r => {
-    const chip = r.addStack();
-    chip.backgroundColor = new Color(st.color);
-    chip.cornerRadius = 7;
-    chip.setPadding(1, 6, 1, 6);
-    addText(chip, st.label, 9.5, C.chipText, true);
+    // 不用「色塊底＋深色字」：主畫面透明／染色模式會把內容全轉成同一色，字會跟色塊融在一起
+    addText(r, `● ${st.label}`, 10, new Color(st.color), true);
   });
   const { left, put } = body(card, box);
   bigLine(left, val(hrv.lastNight), "ms 昨晚", box);
